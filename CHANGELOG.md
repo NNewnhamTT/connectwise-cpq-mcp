@@ -31,6 +31,8 @@ Releases are cut by semantic-release from Conventional Commits.
 
 ### Changed
 
+- **Docker image now runs on Node.js 26 (`node:26-alpine`); Node.js 22 is the minimum.** Node.js 20 reached end of life on 2026-04-30. This releases the Node 26 base image bump merged in #32.
+
 - Dropped the `deploy` job from the release workflow. ConnectWise CPQ is a
   conduit-only vendor: the fleet-standard `mcp-server-deploy.yml` targets
   `gwp-<slug>` in the separate, still-live legacy `mcp-gateway-prod` fleet, not
