@@ -18,6 +18,8 @@ Releases are cut by semantic-release from Conventional Commits.
 
 ### Security
 
+
+- Bump vite to 8.4.3 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
 - Destructive tools now **fail closed** when the client cannot be prompted. `unavailable`
   elicitation was previously treated as consent, so on the deployment that matters — the
   WYRE Conduit gateway, a non-interactive stateless caller — every `cpq_delete_*` tool ran
