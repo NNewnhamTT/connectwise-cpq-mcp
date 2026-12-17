@@ -43,6 +43,7 @@ Releases are cut by semantic-release from Conventional Commits.
   v1.0.0 it did (`AADSTS7002131` — no federated identity credential for this
   repo). Matches scalepad-mcp and clio-mcp, the other conduit-only vendors.
   The release, Docker, security-scan and MCP Registry jobs are unaffected.
+- Release images are now signed with cosign keyless signing (Sigstore, GitHub OIDC), by digest. The release workflow pin moves to `WYRE-AI/reusable-workflows@4c8ca03`, and the caller grants `actions: read` where it was missing. See "Verifying the image" in the README.
 
 ### Added
 
