@@ -2,18 +2,24 @@
  * Shared MCP server factory for ConnectWise CPQ (Sell).
  *
  * This module is **side-effect free** (importing it never starts a transport)
- * so it can be reused by every entrypoint. One factory serves BOTH protocol
- * eras via the v2 SDK serving entries: legacy 2025-era clients (classic
- * `initialize` handshake) statelessly per request, and modern 2026-07-28
- * envelope clients natively.
+ * so it can be reused by every entrypoint.
  *
- * Statelessness is a protocol invariant here: `tools/list` returns the same
- * module-scope TOOLS array (by reference, deterministic order) for every
- * caller, every era, every request. No sessions, no per-user variance.
+ * TekTrendz fork: runs on MCP SDK v1 (`@modelcontextprotocol/sdk`), like the
+ * ConnectWise Manage and IT Glue forks, so the guard, PII and Entra layers
+ * ported from those forks apply unchanged. Upstream (WYRE-AI) is on SDK v2;
+ * moving this fork to v2 is a separate task.
+ *
+ * `tools/list` returns the same module-scope TOOLS array for every caller.
+ * No sessions, no per-user variance in the tool surface.
  */
-import { Server } from "@modelcontextprotocol/server";
-import type { McpServerFactory } from "@modelcontextprotocol/server";
-import { CpqClient } from "@wyre-technology/node-connectwise-cpq";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { CpqClient } from "./cpq-client/index.js";
 import {
   CARD_RESOURCE_URI,
   MCP_APP_RESOURCE_MIME,
@@ -25,6 +31,10 @@ import { handleToolCall } from "./handlers/index.js";
 import { errorResult } from "./handlers/results.js";
 import { TOOLS } from "./tools.js";
 import { logger } from "./utils/logger.js";
+import { hardenServer } from "./hardening.js";
+import { loadGuardConfig } from "./guard/wrap-guard.js";
+import type { Identity } from "./guard/identity.js";
+import { loadPiiConfig, createPiiContext } from "./pii/index.js";
 
 export const SERVER_NAME = "connectwise-cpq-mcp";
 export const SERVER_VERSION = "1.0.0";
@@ -90,33 +100,10 @@ export function resolveEnvCredentials(
   return buildCredentials(env.CPQ_ACCESS_KEY, env.CPQ_PUBLIC_KEY, env.CPQ_PRIVATE_KEY);
 }
 
-/**
- * Bind createMcpServer into the McpServerFactory shape the v2 HTTP serving
- * entry (createMcpHandler) consumes. The factory runs once per HTTP request —
- * the fresh-instance-per-request stateless idiom — for BOTH protocol eras.
- *
- * In gateway mode the request's headers are read from ctx.requestInfo,
- * keeping credentials bound per request. Missing headers are answered 401 by
- * the HTTP layer BEFORE serving ever starts — the factory itself never
- * throws (a throwing factory would surface as a 500).
- */
-export function makeMcpServerFactory(options: { gatewayMode: boolean }): McpServerFactory {
-  return (ctx) => {
-    if (options.gatewayMode) {
-      const { creds } = resolveGatewayCredentials(
-        (name) => ctx.requestInfo?.headers.get(name) ?? undefined
-      );
-      return createMcpServer(creds);
-    }
-    const { creds } = resolveEnvCredentials();
-    return createMcpServer(creds);
-  };
-}
-
 // ── Pure request-handler bodies (exported for tests) ───────────────────────
 
 export function listToolsResult(): { tools: typeof TOOLS } {
-  // By reference, never rebuilt/sorted/filtered — deterministic for every caller.
+  // By reference, never rebuilt/sorted/filtered by this module.
   return { tools: TOOLS };
 }
 
@@ -152,24 +139,46 @@ export function readResourceResult(uri: string) {
 /**
  * Create a fresh MCP server. Called once for stdio, per-request for HTTP.
  * Credentials may be absent (e.g. env mode without vars): `tools/list` still
- * serves the full deterministic surface; `tools/call` answers a clear
- * isError result instead of throwing.
+ * serves the full surface; `tools/call` answers a clear isError result
+ * instead of throwing.
  */
-export function createMcpServer(credentials?: CpqCredentials): Server {
+export function createMcpServer(
+  credentials?: CpqCredentials,
+  options: { identity?: Identity } = {}
+): Server {
+  // Throws on a bad PII_* / MCP_AUDIT / MCP_POLICY setting, so a misconfigured
+  // server fails closed instead of serving unmasked or unguarded data.
+  const piiConfig = loadPiiConfig();
+  const guardConfig = loadGuardConfig();
+
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { capabilities: { tools: {}, resources: {} } }
   );
 
+  // TekTrendz hardening: must wrap setRequestHandler before any handler is
+  // registered. PII tokens are scoped to the CPQ credential (hashed in
+  // createPiiContext); the private key is not part of the seed.
+  hardenServer(server, {
+    identity: options.identity,
+    guard: guardConfig,
+    pii: piiConfig
+      ? createPiiContext(
+          piiConfig,
+          `cpq:${credentials?.accessKey ?? ""}:${credentials?.publicKey ?? ""}`
+        )
+      : undefined,
+  });
+
   let client: CpqClient | undefined;
 
-  server.setRequestHandler("tools/list", async () => listToolsResult());
-  server.setRequestHandler("resources/list", async () => listResourcesResult());
-  server.setRequestHandler("resources/read", async (request) =>
+  server.setRequestHandler(ListToolsRequestSchema, async () => listToolsResult());
+  server.setRequestHandler(ListResourcesRequestSchema, async () => listResourcesResult());
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) =>
     readResourceResult(request.params.uri)
   );
 
-  server.setRequestHandler("tools/call", async (request, ctx) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     logger.debug("Tool call received", { tool: name });
 
@@ -187,15 +196,8 @@ export function createMcpServer(credentials?: CpqCredentials): Server {
       return errorResult(`Invalid ConnectWise CPQ credentials: ${message}`);
     }
 
-    return handleToolCall(client, name, (args ?? {}) as Record<string, unknown>, {
-      // Resolved per request: the envelope-declared capabilities on
-      // 2026-07-28 requests (the SDK backfills the accessor from the
-      // validated envelope), the initialize-declared set on 2025-era
-      // connections, undefined on the stateless legacy path — where the
-      // helpers correctly report elicitation as unavailable.
-      clientCapabilities: server.getClientCapabilities(),
-      inputResponses: ctx.mcpReq.inputResponses,
-    });
+    // SDK v1: no elicitation seam, so handlers get the empty context.
+    return handleToolCall(client, name, (args ?? {}) as Record<string, unknown>);
   });
 
   return server;

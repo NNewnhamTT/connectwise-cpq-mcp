@@ -21,14 +21,10 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
         with:
           node-version: ${{ matrix.node-version }}
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@wyre-ai'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run linter
         run: npm run lint
@@ -42,8 +38,5 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Dual-era smoke test
-        run: node scripts/smoke-dual-era.mjs
-
       - name: Test Docker build
-        run: docker build --platform linux/amd64 --build-arg GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }} -t connectwise-cpq-mcp:test .
+        run: docker build --platform linux/amd64 -t connectwise-cpq-mcp:test .

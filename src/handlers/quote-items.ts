@@ -1,11 +1,9 @@
 /** Quote line-item tool handlers (MRTR-safe: reads + elicitation first, one mutation last). */
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
-import type { CpqClient, QuoteItemView } from "@wyre-technology/node-connectwise-cpq";
+import type { CpqClient, QuoteItemView } from "../cpq-client/index.js";
 import {
   confirmDestructive,
   elicitSelection,
-  type ElicitationContext,
-} from "../elicitation.js";
+  type ElicitationContext, type InputRequiredResult } from "../elicitation.js";
 import { extractListParams } from "./list-params.js";
 import { resolvePatchOps } from "./patch-args.js";
 import {

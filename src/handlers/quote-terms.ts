@@ -1,7 +1,6 @@
 /** Quote payment/financing term tool handlers. */
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
-import type { CpqClient, QuoteTermView } from "@wyre-technology/node-connectwise-cpq";
-import { confirmDestructive, type ElicitationContext } from "../elicitation.js";
+import type { CpqClient, QuoteTermView } from "../cpq-client/index.js";
+import { confirmDestructive, type ElicitationContext, type InputRequiredResult } from "../elicitation.js";
 import { extractListParams } from "./list-params.js";
 import { resolvePatchOps } from "./patch-args.js";
 import {

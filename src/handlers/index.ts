@@ -3,9 +3,8 @@
  * (mcp-server.ts); this module maps tool names to handlers and normalizes
  * every failure into an isError text result — errors are never thrown out.
  */
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
-import { CpqError, type CpqClient } from "@wyre-technology/node-connectwise-cpq";
-import { NO_ELICITATION, type ElicitationContext } from "../elicitation.js";
+import { CpqError, type CpqClient } from "../cpq-client/index.js";
+import { NO_ELICITATION, type ElicitationContext, type InputRequiredResult } from "../elicitation.js";
 import {
   listQuoteCustomers,
   updateQuoteCustomer,

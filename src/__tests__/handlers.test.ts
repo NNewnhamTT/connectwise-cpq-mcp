@@ -1,14 +1,12 @@
 /**
- * Handler tests against a stubbed CpqClient. Elicitation is exercised through
- * the real MRTR helpers by passing an ElicitationContext: a form-capable
- * caller with no responses gets an `input_required` ask; a retried request
- * carries the answer in `inputResponses`; no context means no elicitation
- * (the stateless legacy fallback).
+ * Handler tests against a stubbed CpqClient. SDK v1 fork: there is no
+ * elicitation seam, so every caller is "non-interactive" and handlers take
+ * their fallback (a default, or an error listing candidates). Destructive
+ * tools block unless the caller passes the explicit confirm argument.
  */
 import { describe, expect, it, vi } from "vitest";
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
-import type { CpqClient } from "@wyre-technology/node-connectwise-cpq";
-import { CONFIRM_ARG, type ElicitationContext } from "../elicitation.js";
+import type { CpqClient } from "../cpq-client/index.js";
+import { CONFIRM_ARG } from "../elicitation.js";
 import { handleToolCall } from "../handlers/index.js";
 import type { ToolResult } from "../handlers/results.js";
 
@@ -57,23 +55,12 @@ function stubClient(overrides: Stub = {}): CpqClient {
   return base as unknown as CpqClient;
 }
 
-const FORM_CAPABLE: ElicitationContext = { clientCapabilities: { elicitation: {} } };
-
-/** A retried request carrying the user's accepted answer for `key`. */
-function answered(key: string, content: Record<string, unknown>): ElicitationContext {
-  return {
-    clientCapabilities: { elicitation: {} },
-    inputResponses: { [key]: { action: "accept", content } },
-  };
-}
-
 /** Narrow a handler result to a plain tool result (i.e. not an MRTR ask). */
-function asTool(result: ToolResult | InputRequiredResult): ToolResult {
-  expect((result as { resultType?: string }).resultType).toBeUndefined();
+function asTool(result: ToolResult): ToolResult {
   return result as ToolResult;
 }
 
-function parse(result: ToolResult | InputRequiredResult): Record<string, unknown> {
+function parse(result: ToolResult): Record<string, unknown> {
   return JSON.parse(asTool(result).content[0].text);
 }
 
@@ -109,23 +96,6 @@ describe("cpq_search_quotes", () => {
     expect(payload.note).toContain("last 90 days");
   });
 
-  it("no conditions + form-capable caller → asks for a date before listing", async () => {
-    const client = stubClient();
-    const result = await handleToolCall(client, "cpq_search_quotes", {}, FORM_CAPABLE);
-    expect((result as InputRequiredResult).resultType).toBe("input_required");
-    expect(client.quotes.list).not.toHaveBeenCalled();
-  });
-
-  it("no conditions + elicited date → uses the user's date", async () => {
-    const client = stubClient();
-    const result = await handleToolCall(
-      client,
-      "cpq_search_quotes",
-      {},
-      answered("fromDate", { fromDate: "2026-05-01" })
-    );
-    expect(parse(result).conditions).toBe("createDate >= [2026-05-01]");
-  });
 });
 
 describe("cpq_get_quote (card tool)", () => {
@@ -284,26 +254,6 @@ describe("cpq_create_quote_item tab resolution", () => {
     expect(client.quoteItems.create).not.toHaveBeenCalled();
   });
 
-  it("multiple tabs with elicitation → selected tab wins", async () => {
-    const client = stubClient({
-      quoteTabs: {
-        list: vi.fn().mockResolvedValue([
-          { id: "tab-1", tabName: "Hardware" },
-          { id: "tab-2", tabName: "Services" },
-        ]),
-        listItems: vi.fn(),
-      },
-    });
-    await handleToolCall(
-      client,
-      "cpq_create_quote_item",
-      { idQuote: "q-1", item: {} },
-      answered("quoteTab", { quoteTab: "tab-2" })
-    );
-    expect(client.quoteItems.create).toHaveBeenCalledWith(
-      expect.objectContaining({ idQuoteTabs: "tab-2" })
-    );
-  });
 });
 
 describe("delete confirmations (MRTR-safe: reads first, DELETE last)", () => {
@@ -335,48 +285,6 @@ describe("delete confirmations (MRTR-safe: reads first, DELETE last)", () => {
     }
   });
 
-  it("form-capable caller → asks for confirmation, DELETE has not fired", async () => {
-    const client = stubClient();
-    const result = await handleToolCall(client, "cpq_delete_quote", { id: "q-1" }, FORM_CAPABLE);
-    expect((result as InputRequiredResult).resultType).toBe("input_required");
-    expect(client.quotes.delete).not.toHaveBeenCalled();
-  });
-
-  it("explicit decline → cancelled, DELETE never fires", async () => {
-    const client = stubClient();
-    const result = await handleToolCall(
-      client,
-      "cpq_delete_quote",
-      { id: "q-1" },
-      answered("confirm", { confirm: false })
-    );
-    expect(client.quotes.delete).not.toHaveBeenCalled();
-    expect(asTool(result).content[0].text).toContain("cancelled");
-  });
-
-  it("confirmation echoes quote context read before the DELETE", async () => {
-    const client = stubClient({
-      quoteItems: { list: vi.fn().mockResolvedValue([{ id: "qi-1" }, { id: "qi-2" }]) },
-    });
-    // First round: the ask embeds the read-back context in its message.
-    const ask = await handleToolCall(client, "cpq_delete_quote", { id: "q-1" }, FORM_CAPABLE);
-    const params = (ask as InputRequiredResult).inputRequests?.confirm?.params as {
-      message: string;
-    };
-    expect(params.message).toContain("Quote A");
-    expect(params.message).toContain("2 line item(s)");
-    expect(client.quotes.delete).not.toHaveBeenCalled();
-
-    // Retry round: the accepted confirmation lets the DELETE fire.
-    await handleToolCall(
-      client,
-      "cpq_delete_quote",
-      { id: "q-1" },
-      answered("confirm", { confirm: true })
-    );
-    expect(client.quotes.delete).toHaveBeenCalledWith("q-1");
-  });
-
   it("delete version validates integers", async () => {
     const result = await handleToolCall(stubClient(), "cpq_delete_quote_version", {
       quoteNumber: 7,
@@ -388,7 +296,7 @@ describe("delete confirmations (MRTR-safe: reads first, DELETE last)", () => {
 
 describe("vendor error mapping", () => {
   it("CpqError surfaces status + message as isError text", async () => {
-    const { NotFoundError } = await import("@wyre-technology/node-connectwise-cpq");
+    const { NotFoundError } = await import("../cpq-client/index.js");
     const client = stubClient({
       quotes: {
         get: vi.fn().mockRejectedValue(new NotFoundError("Resource not found", { message: "nope" })),

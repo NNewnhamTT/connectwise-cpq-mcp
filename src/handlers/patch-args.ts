@@ -1,5 +1,5 @@
 /** Shared `fields`/`patch` argument handling for the JSON Patch update tools. */
-import { fieldsToReplaceOps, type JsonPatchOp } from "@wyre-technology/node-connectwise-cpq";
+import { fieldsToReplaceOps, type JsonPatchOp } from "../cpq-client/index.js";
 import { ToolInputError } from "./results.js";
 
 /**

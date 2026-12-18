@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "connectwise-cpq-mcp": "./dist/entry.js"
+    "connectwise-cpq-mcp": "./dist/index.js"
   },
   "files": [
     "dist"
@@ -22,8 +22,7 @@
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "smoke": "node scripts/smoke-dual-era.mjs"
+    "test:watch": "vitest"
   },
   "repository": {
     "type": "git",
@@ -32,13 +31,11 @@
   "author": "WYRE Technology",
   "license": "Apache-2.0",
   "dependencies": {
-    "@modelcontextprotocol/node": "^2.1.0",
-    "@modelcontextprotocol/server": "^2.0.0-beta.5",
-    "@wyre-technology/node-connectwise-cpq": "^1.0.0"
+    "@modelcontextprotocol/sdk": "^1.31.0",
+    "jose": "^6.2.14"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/client": "^2.1.0",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/github": "^12.0.10",
     "@semantic-release/npm": "^13.2.0",
