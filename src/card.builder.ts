@@ -7,7 +7,7 @@
  * renders no card while the model-visible JSON payload is unchanged.
  */
 
-import type { QuoteItemView, QuoteView } from "@wyre-technology/node-connectwise-cpq";
+import type { QuoteItemView, QuoteView } from "./cpq-client/index.js";
 
 export const CARD_RESOURCE_URI = "ui://connectwise-cpq/quote-card.html";
 

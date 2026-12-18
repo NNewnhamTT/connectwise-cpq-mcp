@@ -3,12 +3,35 @@
 MCP server for [ConnectWise CPQ (Sell)](https://developer.connectwise.com/Products/ConnectWise_CPQ) —
 quotes, line items, customers, terms, tabs, templates, tax codes, recurring revenues, and users.
 
-Built on the MCP **2026-07-28** spec via the split v2 SDK
-(`@modelcontextprotocol/server` / `/node` / `/client` `^2.0.0-beta.5`) with **dual-era
-serving**: one shared `McpServerFactory` behind `createMcpHandler({ legacy: 'stateless' })`
-answers both 2025-era `initialize`-handshake clients (the WYRE gateway today) and modern
-2026-07-28 envelope clients — with an identical, deterministic 25-tool surface for every
-caller. Ships as a GHCR container only (no MCPB bundle).
+## TekTrendz fork (SDK v1, hardened)
+
+This fork (`NNewnhamTT/connectwise-cpq-mcp`, from `WYRE-AI/connectwise-cpq-mcp`, Apache-2.0)
+runs on **MCP SDK v1** (`@modelcontextprotocol/sdk`), like the ConnectWise Manage and IT Glue
+forks, so the same controls apply. Upstream is on SDK v2; moving this fork to v2 is a separate task.
+
+Differences from upstream:
+- **Vendored client.** The CPQ API client from `WYRE-AI/node-connectwise-cpq` (Apache-2.0,
+  commit `11bb1d1`) lives in `src/cpq-client/`, so no GitHub Packages token is needed to install or build.
+- **Guard** (`src/guard/`): per-user audit lines (no argument values) and an access policy.
+  `cpq_get_*`, `cpq_search_*`, `cpq_list_*`, `cpq_test_connection` need `read`; create and update need `write`;
+  `cpq_delete_*` need `admin`. Unknown tools count as `write`.
+- **PII masking** (`src/pii/`): names, emails, phones, street lines, IP and MAC become tokens; card numbers,
+  IBANs, SSNs and secrets are redacted; tokens in tool arguments are turned back before the call. Optional
+  Presidio analyzer for free text. Fails closed. The quote card link is hidden while masking is on.
+- **Entra sign-in** (`src/auth/`), optional, with app roles `CPQ.Access`, `CPQ.Write`, `CPQ.Admin`.
+- **Elicitation is off.** SDK v1 has no multi round-trip seam, so handlers use their fallbacks and every
+  `cpq_delete_*` tool needs `"confirm_destructive_action": true` in its arguments (fails closed).
+- No CORS headers are sent. Put the server behind the signing proxy / reverse proxy.
+
+Settings (names only): `CPQ_ACCESS_KEY`, `CPQ_PUBLIC_KEY`, `CPQ_PRIVATE_KEY` (env mode) or the
+`X-CPQ-*` headers (`AUTH_MODE=gateway`); `CONDUIT_S2S_SECRET`; `MCP_TRANSPORT`, `MCP_HTTP_HOST`, `MCP_HTTP_PORT`;
+`PII_MODE`, `PII_KEY`, `PII_PRESIDIO_URL` (more in `src/pii/config.ts`); `MCP_AUDIT` (on|off),
+`MCP_POLICY` (read|write|admin); `MCP_OAUTH_ENABLED`, `MCP_SERVER_URL`, `AZURE_TENANT_ID`,
+`AZURE_CLIENT_ID`, `AZURE_AUDIENCE`, `AZURE_REQUIRED_ROLE`, `MCP_BEARER_TOKEN`. A bad `PII_*`, `MCP_AUDIT`
+or `MCP_POLICY` value stops the server. Do not put secret values in files that are committed.
+
+Status (2026-12-18): typecheck, lint and unit tests pass locally; a local HTTP smoke run listed 25 tools.
+Nothing has been run against a live CPQ tenant, no image has been built, and nothing is deployed.
 
 ## Tools (25, flat)
 
@@ -76,12 +99,10 @@ In `AUTH_MODE=gateway` those three `X-CPQ-*` headers are the only credential sou
 ## Running
 
 ```bash
-export NODE_AUTH_TOKEN=$(gh auth token)   # GitHub Packages auth for @wyre-ai/*
-npm install
+npm install                               # public npm packages only
 npm run build
 node dist/index.js                        # stdio (default)
 CONDUIT_S2S_SECRET="$CONDUIT_S2S_SECRET" MCP_TRANSPORT=http node dist/index.js
-node scripts/smoke-dual-era.mjs           # proves both protocol eras serve the same tools
 ```
 
 Local HTTP without a secret is development-only. It binds `127.0.0.1` (a non-loopback `MCP_HTTP_HOST` is overridden and logged) and logs a warning:
@@ -90,19 +111,12 @@ Local HTTP without a secret is development-only. It binds `127.0.0.1` (a non-loo
 MCP_TRANSPORT=http MCP_ALLOW_INSECURE_DEV=1 node dist/index.js
 ```
 
-> **Local-dev note:** `@wyre-technology/node-connectwise-cpq` is declared at `^1.0.0` but is
-> not yet published; until the SDK's first release lands, `npm ci` from a fresh clone fails.
-> Install the locally built SDK tarball instead:
-> `npm install /path/to/wyre-ai-node-connectwise-cpq-0.0.0-semantically-released.tgz`
-> (then keep `package.json` at `^1.0.0`).
-
 Docker (linux/amd64 per fleet law):
 
 The image listens on `0.0.0.0` inside the container (`MCP_HTTP_HOST`) and defaults to `AUTH_MODE=gateway`. Publish the port on loopback and pass the S2S secret. In gateway mode, CPQ credentials arrive on each request as headers; they are not read from the environment.
 
 ```bash
-docker build --platform linux/amd64 --build-arg GITHUB_TOKEN=$(gh auth token) \
-  -t connectwise-cpq-mcp .
+docker build --platform linux/amd64 -t connectwise-cpq-mcp .
 docker run \
   -e CONDUIT_S2S_SECRET \
   -p 127.0.0.1:8080:8080 \
@@ -113,7 +127,7 @@ Compose refuses to start when `CONDUIT_S2S_SECRET` is unset, defaults `AUTH_MODE
 
 ```bash
 export CONDUIT_S2S_SECRET="$(openssl rand -hex 32)"
-GITHUB_TOKEN=$(gh auth token) docker compose up
+docker compose up
 ```
 
 Single-tenant HTTP (`AUTH_MODE=env`) still requires the S2S secret, then uses the `CPQ_*` variables:
@@ -139,30 +153,14 @@ build failure leaves the JSON untouched. Rebuild the embedded UI with `npm run b
 (output committed at `src/generated/quote-card-html.ts`). Brand at serve time via
 `MCP_BRAND_*` env vars.
 
-## Elicitation and destructive-action consent
+## Destructive-action consent (SDK v1 fork)
 
-Where the connected client supports elicitation, the server asks before acting: date range
-on unfiltered quote searches, template pick on ambiguous names, tab pick when adding items,
-and confirmation before every delete. Elicitation rides the SDK v2 MRTR seam: handlers
-return `input_required` results (embedded `elicitation/create` requests) that 2026-07-28
-clients fulfil and retry, and that the SDK's legacy shim fulfils server-side for 2025-era
-stateful connections (stdio). All elicitation is MRTR-safe: no vendor mutation ever fires
-before an elicitation point, so a client retry of the original request cannot duplicate a
-write.
-
-Callers that never declared the form-elicitation capability — including stateless legacy
-HTTP requests, which is how the WYRE Conduit gateway connects — cannot be prompted at all.
-What that means depends on the stakes:
-
-- **Optional** elicitation degrades gracefully (design.md §4): an unfiltered search falls
-  back to a default 90-day range and says so, and the ambiguous template/tab pickers
-  return an error listing the candidates.
-- **Destructive** tools fail closed. A client that cannot answer has not consented, so the
-  five `cpq_delete_*` tools refuse to run and return an actionable error naming what to do.
-  A non-interactive caller opts in per call with `"confirm_destructive_action": true`,
-  declared in each destructive tool's input schema so the gate is actually satisfiable.
-  That argument is consulted *only* when no prompt is possible — it can never skip a
-  confirmation an interactive user would otherwise have seen.
+Upstream asks the user through SDK v2 elicitation. This fork is on SDK v1, which has no such
+seam, so no prompt is ever sent. Optional elicitation points (date range on unfiltered quote
+searches, template pick, tab pick) use their fallback: a default, or an error that lists the
+candidates. Every `cpq_delete_*` tool fails closed: it changes nothing unless the call carries
+`"confirm_destructive_action": true`. The access policy also requires the `admin` level for
+those tools. Interactive confirmation on SDK v1 (`server.elicitInput`) was not built (UNVERIFIED idea).
 
 ## Vendor quirks encoded here
 

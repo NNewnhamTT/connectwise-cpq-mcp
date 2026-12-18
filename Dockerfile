@@ -1,24 +1,21 @@
 # Multi-stage build for efficient container size.
-# Build with: docker build --platform linux/amd64 --build-arg GITHUB_TOKEN=$(gh auth token) -t connectwise-cpq-mcp .
+# Build with: docker build --platform linux/amd64 -t connectwise-cpq-mcp .
 FROM node:26-alpine AS builder
 
 # Build arguments
 ARG VERSION="unknown"
 ARG COMMIT_SHA="unknown"
 ARG BUILD_DATE="unknown"
-ARG GITHUB_TOKEN
 
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies with GitHub Packages auth for @wyre-ai/* scope.
+# Install dependencies. All dependencies are public npm packages (the CPQ API client
+# is vendored in src/cpq-client), so no registry token is needed.
 # --ignore-scripts prevents lifecycle scripts from running before source is copied.
-RUN echo "@wyre-ai:registry=https://npm.pkg.github.com" > .npmrc && \
-    echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc && \
-    npm ci --ignore-scripts && \
-    rm -f .npmrc
+RUN npm ci --ignore-scripts
 
 # Copy source code
 COPY . .

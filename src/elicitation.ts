@@ -1,39 +1,28 @@
 /**
- * Elicitation helpers for MCP tool handlers — SDK v2 MRTR seam.
+ * Elicitation helpers for MCP tool handlers, SDK v1 version (TekTrendz).
  *
- * Under the 2026-07-28 protocol there is no server→client request channel:
- * a handler that needs input RETURNS an `input_required` result (built with
- * the SDK's `inputRequired()` builder). The client fulfils the embedded
- * `elicitation/create` request and retries the ORIGINAL request with
- * `inputResponses`; on 2025-era stateful connections (e.g. stdio) the SDK's
- * default-on legacy shim fulfils the same return server-side. Either way the
- * handler re-executes from the top on retry, so handlers must complete all
- * reads and elicitation BEFORE the single mutating vendor call.
+ * Upstream (WYRE-AI) uses the SDK v2 multi round-trip seam (`inputRequired`).
+ * This fork runs on SDK v1, which has no such seam, so every elicitation point
+ * reports `unavailable` and handlers take their pre-elicitation fallback:
+ * a default, or an error listing the candidates. Handler code is unchanged.
  *
- * Graceful degradation (design.md §4) is preserved for OPTIONAL elicitation:
- * when the caller never declared form-elicitation capability — including the
- * stateless legacy path, where per-request instances see no `initialize` —
- * helpers report `unavailable` and callers fall back to their pre-elicitation
- * behavior (a default date range, an error listing the candidates, …).
+ * Destructive actions still fail closed. `unavailable` is the absence of
+ * consent, not consent, so `confirmDestructive` blocks unless the caller passes
+ * `CONFIRM_ARG: true` explicitly. The access policy (guard) additionally
+ * requires the admin level for every `cpq_delete_*` tool.
  *
- * Destructive actions do NOT degrade that way. `unavailable` is the absence of
- * consent, not consent, and the production caller (the WYRE Conduit gateway)
- * is exactly such a client — so a permissive fallback there means every delete
- * runs unconfirmed. `confirmDestructive` below fails closed instead: it blocks
- * with an actionable error unless the caller passed `CONFIRM_ARG` explicitly.
+ * UNVERIFIED: interactive confirmation through SDK v1 `server.elicitInput` was
+ * not built. Revisit when the fork moves to SDK v2 (see the Knowledge_Base note).
  */
-import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
-import type { ClientCapabilities, InputRequiredResult } from "@modelcontextprotocol/server";
+
+/** v1 never returns an input-required result. */
+export type InputRequiredResult = never;
 
 /** Per-request elicitation context, threaded in by the tools/call handler. */
 export interface ElicitationContext {
-  /**
-   * The caller's declared capabilities: per-request envelope on 2026-07-28
-   * requests, `initialize`-scoped on 2025-era connections, undefined on the
-   * stateless legacy path (no elicitation is possible there).
-   */
-  clientCapabilities?: ClientCapabilities;
-  /** MRTR input responses carried by a retried request (untrusted input). */
+  /** Kept for handler compatibility. Not used on SDK v1. */
+  clientCapabilities?: unknown;
+  /** Kept for handler compatibility. Not used on SDK v1. */
   inputResponses?: Record<string, unknown>;
 }
 
@@ -56,54 +45,15 @@ export interface ElicitOption {
   label: string;
 }
 
-/**
- * Whether the caller declared form-mode elicitation. A bare
- * `elicitation: {}` declaration counts as form (the pre-mode 2025 meaning),
- * mirroring the SDK's own capability gate.
- */
-function supportsFormElicitation(ctx: ElicitationContext): boolean {
-  const elicitation = ctx.clientCapabilities?.elicitation;
-  if (elicitation === undefined) return false;
-  return elicitation.form !== undefined || Object.keys(elicitation).length === 0;
-}
-
-/**
- * Shared MRTR seam: read the retried request's response for `key`, or build
- * the `input_required` result asking for it. `read` extracts the typed
- * answer from accepted content; `undefined` reads as a decline (the values
- * arrive from the client and are untrusted).
- */
+/** SDK v1: no elicitation seam. Every point reports `unavailable`. */
 function elicit<T>(
-  ctx: ElicitationContext,
-  key: string,
-  properties: Record<string, unknown>,
-  message: string,
-  read: (content: Record<string, unknown>) => T | undefined
+  _ctx: ElicitationContext,
+  _key: string,
+  _properties: Record<string, unknown>,
+  _message: string,
+  _read: (content: Record<string, unknown>) => T | undefined
 ): ElicitOutcome<T> {
-  const response = inputResponse(ctx.inputResponses, key);
-  if (response.kind === "elicit") {
-    if (response.action === "accept" && response.content) {
-      const value = read(response.content);
-      if (value !== undefined) return { kind: "answer", value };
-    }
-    return { kind: "declined" };
-  }
-  if (!supportsFormElicitation(ctx)) return { kind: "unavailable" };
-  return {
-    kind: "ask",
-    result: inputRequired({
-      inputRequests: {
-        [key]: inputRequired.elicit({
-          message,
-          requestedSchema: {
-            type: "object",
-            properties,
-            required: [key],
-          } as Parameters<typeof inputRequired.elicit>[0]["requestedSchema"],
-        }),
-      },
-    }),
-  };
+  return { kind: "unavailable" };
 }
 
 /** Ask the user to select from a list of options (keyed by `fieldName`). */

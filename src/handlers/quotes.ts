@@ -6,19 +6,17 @@
  * (the one sanctioned exception is cpq_create_quote_from_template's optional
  * rename PATCH, which follows the copy but still comes after all elicitation).
  */
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
 import type {
   CpqClient,
   QuoteItemView,
   QuoteView,
-} from "@wyre-technology/node-connectwise-cpq";
+} from "../cpq-client/index.js";
 import { attachCard } from "../card.builder.js";
 import {
   confirmDestructive,
   elicitSelection,
   elicitText,
-  type ElicitationContext,
-} from "../elicitation.js";
+  type ElicitationContext, type InputRequiredResult } from "../elicitation.js";
 import { extractListParams } from "./list-params.js";
 import { resolvePatchOps } from "./patch-args.js";
 import {

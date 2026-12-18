@@ -1,5 +1,5 @@
 /** Read-only lookup handlers: connection test, tabs, templates, tax codes, RR, users. */
-import type { CpqClient } from "@wyre-technology/node-connectwise-cpq";
+import type { CpqClient } from "../cpq-client/index.js";
 import { extractListParams } from "./list-params.js";
 import { jsonResult, type ToolResult } from "./results.js";
 

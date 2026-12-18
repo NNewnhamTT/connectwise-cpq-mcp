@@ -11,7 +11,7 @@
  * convention §2.7b: description prefix + MCP annotations, and every
  * destructive description ends with "Confirm with the user before invoking."
  */
-import type { Tool } from "@modelcontextprotocol/server";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CARD_META } from "./card.builder.js";
 import { CONFIRM_ARG_PROPERTY } from "./elicitation.js";
 

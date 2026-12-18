@@ -1,7 +1,6 @@
 /** Quote-customer tool handlers (customers exist only per-quote, synced from CRM). */
-import type { InputRequiredResult } from "@modelcontextprotocol/server";
-import type { CpqClient } from "@wyre-technology/node-connectwise-cpq";
-import { confirmDestructive, type ElicitationContext } from "../elicitation.js";
+import type { CpqClient } from "../cpq-client/index.js";
+import { confirmDestructive, type ElicitationContext, type InputRequiredResult } from "../elicitation.js";
 import { resolvePatchOps } from "./patch-args.js";
 import {
   errorResult,

@@ -1,5 +1,5 @@
 /** Extract the shared CPQ list parameters from tool arguments. */
-import type { CpqListParams } from "@wyre-technology/node-connectwise-cpq";
+import type { CpqListParams } from "../cpq-client/index.js";
 import { optionalBoolean, optionalNumber, optionalString } from "./results.js";
 
 export function extractListParams(args: Record<string, unknown>): CpqListParams {
